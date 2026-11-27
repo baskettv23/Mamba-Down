@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- serpiente estilizada en forma de flecha de descarga -->
+    <path android:fillColor="#F5A524"
+        android:pathData="M46,30h16v26h11L54,77 35,56h11z"/>
+    <path android:fillColor="#9BD35A"
+        android:pathData="M35,81h38v5H35z"/>
+</vector>
