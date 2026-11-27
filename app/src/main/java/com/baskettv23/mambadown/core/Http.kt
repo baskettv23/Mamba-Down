@@ -2,7 +2,9 @@ package com.baskettv23.mambadown.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Interceptor
+import okhttp3.Protocol
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -24,6 +26,14 @@ object Http {
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor(httpsOnly)
         .addNetworkInterceptor(httpsOnly)
+        .build()
+
+    /** Cliente para descargas: HTTP/1.1 para que cada parte use su propia conexión TCP. */
+    val dl: OkHttpClient = client.newBuilder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
+        .readTimeout(45, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     fun req(url: String, bearer: String? = null): Request.Builder =

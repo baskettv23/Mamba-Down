@@ -13,13 +13,14 @@ data class Cfg(
     val moviesDir: String = "Movies",
     val seriesDir: String = "Series",
     val parallel: Int = 3,
+    val connections: Int = 8,
     val removeCompleted: Boolean = false,
     val wifiOnly: Boolean = false,
 ) {
     fun toJson(includeDevice: Boolean = true): JSONObject = JSONObject().apply {
         put("lang", lang); put("catalogUrl", catalogUrl); put("streamUrl", streamUrl)
         if (includeDevice) put("treeUri", treeUri)
-        put("moviesDir", moviesDir); put("seriesDir", seriesDir); put("parallel", parallel)
+        put("moviesDir", moviesDir); put("seriesDir", seriesDir); put("parallel", parallel); put("connections", connections)
         put("removeCompleted", removeCompleted); put("wifiOnly", wifiOnly)
     }
 
@@ -32,6 +33,7 @@ data class Cfg(
             moviesDir = o.optString("moviesDir", base.moviesDir).ifBlank { "Movies" },
             seriesDir = o.optString("seriesDir", base.seriesDir).ifBlank { "Series" },
             parallel = o.optInt("parallel", base.parallel).coerceIn(1, 4),
+            connections = o.optInt("connections", base.connections).coerceIn(1, 16),
             removeCompleted = o.optBoolean("removeCompleted", base.removeCompleted),
             wifiOnly = o.optBoolean("wifiOnly", base.wifiOnly),
         )

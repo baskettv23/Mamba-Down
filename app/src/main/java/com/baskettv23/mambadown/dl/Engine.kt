@@ -19,6 +19,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
@@ -205,11 +213,140 @@ object Engine {
         }
     }
 
+    private class Seg(val start: Long, @Volatile var end: Long, @Volatile var pos: Long, var taken: Boolean = false) {
+        val left get() = end - pos + 1
+    }
+
+    private fun encSegs(l: List<Seg>) = JSONArray(l.map { JSONArray(listOf(it.start, it.end, it.pos)) }).toString()
+
+    private fun decSegs(s: String): MutableList<Seg> = try {
+        val a = JSONArray(s)
+        (0 until a.length()).map { val x = a.getJSONArray(it); Seg(x.getLong(0), x.getLong(1), x.getLong(2)) }.toMutableList()
+    } catch (e: Exception) { mutableListOf() }
+
+    private fun doneOf(l: List<Seg>) = l.sumOf { (minOf(it.pos, it.end + 1) - it.start).coerceAtLeast(0) }
+
+    /** Pide 1 byte para saber el tamaño y si el servidor acepta rangos. -1 si no. */
+    private suspend fun probe(url: String): Long = withContext(Dispatchers.IO) {
+        Http.dl.newCall(Http.req(url).header("Range", "bytes=0-0").build()).execute().use { r ->
+            if (r.code in 400..499) throw HttpError(r.code, "")
+            if (r.code != 206) return@use -1L
+            r.header("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1L
+        }
+    }
+
     private suspend fun download(id: String, res: Resolved, uri: Uri) {
+        val conns = G.settings.cfg.value.connections
+        if (conns > 1) {
+            val total = probe(res.url)
+            if (total > 8L * 1024 * 1024) {
+                segmented(id, res.url, uri, total, conns)
+                return
+            }
+        }
+        single(id, res, uri)
+    }
+
+    private suspend fun segmented(id: String, url: String, uri: Uri, total: Long, conns: Int) = coroutineScope {
+        val prev = get(id)
+        var segs = if (prev != null && prev.total == total) decSegs(prev.segs) else mutableListOf()
+        if (segs.isEmpty() || segs.maxOf { it.end } != total - 1) {
+            app.contentResolver.openFileDescriptor(uri, "rwt")?.close()
+            val part = total / conns
+            segs = (0 until conns).map { i ->
+                val st = i * part
+                Seg(st, if (i == conns - 1) total - 1 else st + part - 1, st)
+            }.toMutableList()
+        }
+        val lock = Any()
+        update(id) { it.copy(state = St.DOWNLOADING, total = total, bytes = doneOf(segs), segs = encSegs(segs), status = "") }
+        AppLog.i("Transfer", "segmented: $conns conexiones, ${fmt(total)}")
+
+        val pfd = app.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("No se pudo abrir el archivo")
+        pfd.use {
+            FileOutputStream(pfd.fileDescriptor).channel.use { ch ->
+                fun next(): Seg? = synchronized(lock) {
+                    segs.firstOrNull { !it.taken && it.left > 0 }?.also { it.taken = true } ?: run {
+                        // roba la mitad del trozo más grande que queda
+                        val big = segs.filter { it.taken && it.left > 4L * 1024 * 1024 }.maxByOrNull { it.left } ?: return@synchronized null
+                        val mid = big.pos + big.left / 2
+                        val n = Seg(mid, big.end, mid, true)
+                        big.end = mid - 1
+                        segs.add(n)
+                        n
+                    }
+                }
+
+                suspend fun fetch(sg: Seg) {
+                    var tries = 0
+                    while (sg.left > 0) {
+                        currentCoroutineContext().ensureActive()
+                        try {
+                            val call = Http.dl.newCall(Http.req(url).header("Range", "bytes=${sg.pos}-${sg.end}").build())
+                            val h = currentCoroutineContext()[CJob]?.invokeOnCompletion { call.cancel() }
+                            try {
+                                call.execute().use { resp ->
+                                    if (resp.code != 206) throw if (resp.isSuccessful) IOException("El servidor no acepta rangos") else HttpError(resp.code, "")
+                                    val inp = resp.body!!.byteStream()
+                                    val buf = ByteArray(512 * 1024)
+                                    while (sg.left > 0) {
+                                        currentCoroutineContext().ensureActive()
+                                        val n = inp.read(buf)
+                                        if (n < 0) break
+                                        val w = minOf(n.toLong(), sg.left).toInt()
+                                        if (w <= 0) break
+                                        val bb = ByteBuffer.wrap(buf, 0, w)
+                                        var p = sg.pos
+                                        while (bb.hasRemaining()) p += ch.write(bb, p)
+                                        sg.pos += w
+                                        tries = 0
+                                    }
+                                }
+                            } finally { h?.dispose() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: HttpError) {
+                            throw e
+                        } catch (e: IOException) {
+                            if (++tries > 5) throw e
+                            delay(1500L * tries)
+                        }
+                    }
+                }
+
+                val reporter = launch {
+                    var lastB = doneOf(segs); var lastT = SystemClock.elapsedRealtime(); var lastSave = lastT
+                    while (isActive) {
+                        delay(700)
+                        val now = SystemClock.elapsedRealtime()
+                        val (b, enc) = synchronized(lock) { doneOf(segs) to encSegs(segs) }
+                        val sp = (b - lastB) * 1000 / (now - lastT).coerceAtLeast(1)
+                        lastB = b; lastT = now
+                        val persist = now - lastSave > 4000
+                        if (persist) lastSave = now
+                        update(id, persist) { it.copy(bytes = minOf(b, total), speed = sp, segs = enc) }
+                    }
+                }
+                try {
+                    (1..conns).map { async(Dispatchers.IO) { while (true) { val sg = next() ?: break; fetch(sg) } } }.awaitAll()
+                } finally {
+                    reporter.cancel()
+                    val enc = synchronized(lock) { encSegs(segs) }
+                    val b = doneOf(segs)
+                    update(id) { it.copy(bytes = minOf(b, total), segs = enc) }
+                }
+            }
+        }
+        update(id) { it.copy(bytes = total, segs = "") }
+    }
+
+    private fun fmt(b: Long) = "%.1f MB".format(b / 1048576.0)
+
+    private suspend fun single(id: String, res: Resolved, uri: Uri) {
         var have = Storage.size(app, uri)
         val rb = Http.req(res.url)
         if (have > 0) rb.header("Range", "bytes=$have-")
-        val call = Http.client.newCall(rb.build())
+        val call = Http.dl.newCall(rb.build())
         val ctxJob = currentCoroutineContext()[CJob]
         val h = ctxJob?.invokeOnCompletion { call.cancel() }
         try {
@@ -224,9 +361,9 @@ object Engine {
                 update(id) { it.copy(state = St.DOWNLOADING, total = total, bytes = have, status = "") }
                 val out = app.contentResolver.openOutputStream(uri, if (partial) "wa" else "wt")
                     ?: throw IOException("No se pudo abrir el archivo")
-                out.use { o ->
+                out.buffered(1024 * 1024).use { o ->
                     val inp = body.byteStream()
-                    val buf = ByteArray(256 * 1024)
+                    val buf = ByteArray(512 * 1024)
                     var last = SystemClock.elapsedRealtime(); var lastBytes = have; var lastSave = last
                     while (true) {
                         currentCoroutineContext().ensureActive()

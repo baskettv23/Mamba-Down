@@ -195,6 +195,7 @@ private fun StorageSection(cfg: Cfg) {
     var movies by remember(cfg.moviesDir) { mutableStateOf(cfg.moviesDir) }
     var series by remember(cfg.seriesDir) { mutableStateOf(cfg.seriesDir) }
     var parallel by remember(cfg.parallel) { mutableFloatStateOf(cfg.parallel.toFloat()) }
+    var conns by remember(cfg.connections) { mutableFloatStateOf(cfg.connections.toFloat()) }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -228,6 +229,17 @@ private fun StorageSection(cfg: Cfg) {
             onValueChangeFinished = { G.settings.update { it.copy(parallel = parallel.toInt()) }; Engine.pump() },
             colors = SliderDefaults.colors(thumbColor = C.Orange, activeTrackColor = C.Orange, inactiveTrackColor = C.Field),
         )
+        Row {
+            Text(tr("Conexiones por descarga", "Connections per download"), color = C.Muted, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Text(conns.toInt().toString(), color = C.Text, fontSize = 18.sp)
+        }
+        Slider(
+            value = conns, onValueChange = { conns = it }, valueRange = 1f..16f, steps = 14,
+            onValueChangeFinished = { G.settings.update { it.copy(connections = conns.toInt()) } },
+            colors = SliderDefaults.colors(thumbColor = C.Orange, activeTrackColor = C.Orange, inactiveTrackColor = C.Field),
+        )
+        Text(tr("Parte cada archivo en trozos y los baja a la vez. Más conexiones = más velocidad (8 va bien; si el servidor se queja, baja el número).",
+            "Splits each file into chunks downloaded at once. More connections = more speed (8 works well; lower it if the server complains)."), color = C.Muted, fontSize = 15.sp)
         Toggle(tr("Quitar completadas", "Remove completed"), tr("Eliminar la entrada cuando el archivo se publica", "Remove the entry once the file is published"), cfg.removeCompleted) { v ->
             G.settings.update { it.copy(removeCompleted = v) }
         }

@@ -30,6 +30,7 @@ data class Job(
     val fileName: String = "",
     val outUri: String = "",
     val directUrl: String = "",
+    val segs: String = "",
     val error: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 ) {
@@ -41,7 +42,7 @@ data class Job(
         season?.let { put("season", it) }; episode?.let { put("episode", it) }
         put("source", source); fileIdx?.let { put("fileIdx", it) }; put("provider", provider)
         put("state", state); put("status", status); put("bytes", bytes); put("total", total)
-        put("fileName", fileName); put("outUri", outUri); put("directUrl", directUrl)
+        put("fileName", fileName); put("outUri", outUri); put("directUrl", directUrl); put("segs", segs)
         put("error", error); put("createdAt", createdAt)
     }
 
@@ -56,7 +57,7 @@ data class Job(
             provider = o.optString("provider", "direct"), state = o.optString("state", St.QUEUED),
             status = o.optString("status"), bytes = o.optLong("bytes"), total = o.optLong("total", -1),
             fileName = o.optString("fileName"), outUri = o.optString("outUri"),
-            directUrl = o.optString("directUrl"), error = o.optString("error"),
+            directUrl = o.optString("directUrl"), segs = o.optString("segs"), error = o.optString("error"),
             createdAt = o.optLong("createdAt", System.currentTimeMillis()),
         )
     }
