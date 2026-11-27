@@ -78,7 +78,11 @@ object Updater {
         @Suppress("DEPRECATION")
         val curSig = signers(pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES))
         if (newSig.isEmpty() || newSig != curSig) {
-            f.delete(); throw IllegalStateException("La firma del APK no coincide")
+            f.delete()
+            AppLog.w("Updater", "signature mismatch: installed build uses another key")
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$REPO/releases/latest")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            throw IllegalStateException(tr("Esta versión usa otra llave: desinstala e instala la nueva una sola vez desde Releases",
+                "This build uses another key: uninstall and install the new one once from Releases"))
         }
         AppLog.i("Updater", "signature ok")
         if (!pm.canRequestPackageInstalls()) {

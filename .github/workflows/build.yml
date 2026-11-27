@@ -29,9 +29,9 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.0.${{ github.run_number }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'mambadown' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'mambadown' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'mambadown' }}
       - name: Prepare
         run: |
           N=MambaDown-v1.0.${{ github.run_number }}.apk
